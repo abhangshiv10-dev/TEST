@@ -1,4 +1,5 @@
 import Swal from 'sweetalert2';
+import { toast } from './alerts';
 
 export const validateRequired = (value, fieldName = 'This field') => {
   if (value === undefined || value === null || (typeof value === 'string' && value.trim() === '')) {
@@ -25,22 +26,8 @@ export const validateMobile = (mobile) => {
 };
 
 export const showSuccessToast = (message) => {
-  const Toast = Swal.mixin({
-    toast: true,
-    position: 'top-end',
-    showConfirmButton: false,
-    timer: 2500,
-    timerProgressBar: true,
-    didOpen: (toast) => {
-      toast.addEventListener('mouseenter', Swal.stopTimer);
-      toast.addEventListener('mouseleave', Swal.resumeTimer);
-    }
-  });
-
-  Toast.fire({
-    icon: 'success',
-    title: message
-  });
+  // Same centered success message (with the app logo) as the rest of the app
+  toast('success', message, 2500);
 };
 
 export const showErrorAlert = (message, title = 'Error') => {

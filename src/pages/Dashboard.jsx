@@ -20,7 +20,9 @@ import {
   Clock,
   CheckCircle,
   Percent,
-  X
+  X,
+  Copy,
+  FileDown
 } from 'lucide-react';
 import { toast, alertBox, confirmDelete, confirmAction } from '../utils/alerts';
 import { useLanguage } from '../i18n/LanguageContext';
@@ -38,6 +40,7 @@ import ExpenseDetailModal from '../components/modals/ExpenseDetailModal';
 import { getExpensePhotos } from '../utils/expensePhotos';
 import { SingleExpenseReceiptModal, ReportReceiptModal } from '../components/receipts/lazyReceipts';
 import { matchesCategory } from '../utils/bilingualSearch';
+import { copyCategoryText, downloadCategoryPdf } from '../utils/categoryExport';
 
 const MonthlyBarChart = lazy(() =>
   import('../components/common/DashboardCharts').then((m) => ({ default: m.MonthlyBarChart }))
@@ -49,7 +52,9 @@ const CategoryDonut = lazy(() =>
 const CATEGORY_COLORS = [
   '#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', 
   '#ec4899', '#06b6d4', '#f97316', '#6366f1', 
-  '#14b8a6', '#64748b'
+  '#14b8a6', '#64748b', '#84cc16', '#e11d48',
+  '#0ea5e9', '#a855f7', '#d97706', '#059669',
+  '#be185d', '#475569'
 ];
 
 export default function Dashboard() {
@@ -338,7 +343,7 @@ export default function Dashboard() {
   // Category Pie Chart Data
   const categoryPieData = useMemo(() => {
     if (!categoryBreakdown || categoryBreakdown.length === 0) return [];
-    return categoryBreakdown.slice(0, 8).map((cat, idx) => ({
+    return categoryBreakdown.map((cat, idx) => ({
       name: cat.name,
       label: catLabel(cat.name, cat.nameEn),
       value: cat.amount,
@@ -346,6 +351,56 @@ export default function Dashboard() {
       color: CATEGORY_COLORS[idx % CATEGORY_COLORS.length]
     }));
   }, [categoryBreakdown, catLabel]);
+
+  // ---- Copy / PDF of "expense by category" ----
+  const [categoryPdfBusy, setCategoryPdfBusy] = useState(false);
+
+  const buildCategoryExportMeta = () => {
+    const projName = projectLabel(summary?.projectName);
+    return {
+      title: t('dashboard.byCategory'),
+      projectLabel: t('dashboard.exportProject'),
+      projectName: projName,
+      dateText: `${t('dashboard.exportDate')}: ${fmtDate(new Date())}`,
+      totalLabel: t('dashboard.exportTotal'),
+      total: totalSpent,
+      headers: {
+        sr: t('dashboard.exportSr'),
+        category: t('dashboard.exportCategory'),
+        amount: t('dashboard.exportAmount'),
+        extra: t('dashboard.exportShare')
+      }
+    };
+  };
+
+  const handleCopyCategories = async () => {
+    if (categoryPieData.length === 0) return;
+    try {
+      await copyCategoryText(categoryPieData.map((c) => ({ label: c.label, value: c.value, extra: `${c.percentage}%` })), buildCategoryExportMeta());
+      toast('success', t('dashboard.categoriesCopied'), 1500);
+    } catch (err) {
+      toast('error', t('dashboard.categoriesCopyFailed'), 2000);
+    }
+  };
+
+  const handleDownloadCategoryPdf = async () => {
+    if (categoryPieData.length === 0 || categoryPdfBusy) return;
+    setCategoryPdfBusy(true);
+    try {
+      const stamp = new Date().toISOString().split('T')[0];
+      await downloadCategoryPdf(
+        categoryPieData.map((c) => ({ label: c.label, value: c.value, extra: `${c.percentage}%` })),
+        buildCategoryExportMeta(),
+        `Expense_By_Category_${stamp}.pdf`
+      );
+      toast('success', t('dashboard.categoriesPdfDone'), 1500);
+    } catch (err) {
+      console.error('Category PDF failed:', err);
+      toast('error', t('dashboard.categoriesPdfFailed'), 2200);
+    } finally {
+      setCategoryPdfBusy(false);
+    }
+  };
 
   // Name (in the selected language) of the category picked from the chart
   const selectedCategoryLabel = useMemo(() => {
@@ -371,6 +426,60 @@ export default function Dashboard() {
       highestMonth: highest
     };
   }, [monthlyExpenseData]);
+
+  // ---- Copy / PDF of the expense trend (weekly / monthly / yearly) ----
+  const [trendPdfBusy, setTrendPdfBusy] = useState(false);
+
+  const buildTrendExport = () => {
+    const rows = monthlyExpenseData.map((m) => ({
+      label: m.fullLabel || m.label,
+      value: m.amount,
+      extra: String(m.count)
+    }));
+    const meta = {
+      title: trendMeta.title,
+      projectLabel: t('dashboard.exportProject'),
+      projectName: projectLabel(summary?.projectName),
+      dateText: `${t('dashboard.exportDate')}: ${fmtDate(new Date())}`,
+      totalLabel: t('dashboard.exportPeriodTotal'),
+      total: monthlyExpenseData.reduce((sum, m) => sum + m.amount, 0),
+      extraSummary: { label: trendMeta.avg, value: monthlyAverage },
+      headers: {
+        sr: t('dashboard.exportSr'),
+        category: t('dashboard.exportPeriod'),
+        amount: t('dashboard.exportAmount'),
+        extra: t('dashboard.exportEntries')
+      }
+    };
+    return { rows, meta };
+  };
+
+  const handleCopyTrend = async () => {
+    if (monthlyExpenseData.length === 0) return;
+    try {
+      const { rows, meta } = buildTrendExport();
+      await copyCategoryText(rows, meta);
+      toast('success', t('dashboard.trendCopied'), 1500);
+    } catch (err) {
+      toast('error', t('dashboard.categoriesCopyFailed'), 2000);
+    }
+  };
+
+  const handleDownloadTrendPdf = async () => {
+    if (monthlyExpenseData.length === 0 || trendPdfBusy) return;
+    setTrendPdfBusy(true);
+    try {
+      const { rows, meta } = buildTrendExport();
+      const stamp = new Date().toISOString().split('T')[0];
+      await downloadCategoryPdf(rows, meta, `Expense_Trend_${trendPeriod}_${stamp}.pdf`);
+      toast('success', t('dashboard.categoriesPdfDone'), 1500);
+    } catch (err) {
+      console.error('Trend PDF failed:', err);
+      toast('error', t('dashboard.categoriesPdfFailed'), 2200);
+    } finally {
+      setTrendPdfBusy(false);
+    }
+  };
 
   // Determine budget progress bar color & warning state
   let progressColor = 'bg-slate-900';
@@ -592,7 +701,8 @@ export default function Dashboard() {
             </div>
           </div>
 
-          {/* Period filter: Weekly / Monthly / Yearly */}
+          {/* Period filter: Weekly / Monthly / Yearly  +  Copy / PDF */}
+          <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-100 w-fit">
             {[
               { id: 'weekly', label: t('dashboard.periodWeekly') },
@@ -612,6 +722,29 @@ export default function Dashboard() {
                 {opt.label}
               </button>
             ))}
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleCopyTrend}
+              disabled={monthlyExpenseData.length === 0}
+              title={t('dashboard.copyTrendTitle')}
+              className="inline-flex items-center gap-1 text-xs font-semibold px-2 py-1 rounded-[2px] border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+            >
+              <Copy className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{t('dashboard.copyCategories')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadTrendPdf}
+              disabled={monthlyExpenseData.length === 0 || trendPdfBusy}
+              title={t('dashboard.pdfTrendTitle')}
+              className="inline-flex items-center gap-1 text-xs font-semibold px-2 py-1 rounded-[2px] border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+            >
+              <FileDown className={`w-3.5 h-3.5 ${trendPdfBusy ? 'animate-pulse' : ''}`} />
+              <span className="hidden sm:inline">{t('dashboard.pdfCategories')}</span>
+            </button>
+          </div>
           </div>
 
           <div className="h-56 sm:h-64 w-full pt-1">
@@ -637,9 +770,31 @@ export default function Dashboard() {
                 </p>
               </div>
             </div>
-            <span className="text-xs font-bold px-2.5 py-0.5 bg-slate-100 text-slate-700 rounded-[2px]">
-              {t('dashboard.categoryCount', { count: categoryBreakdown?.length || 0 })}
-            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleCopyCategories}
+                disabled={categoryPieData.length === 0}
+                title={t('dashboard.copyCategoriesTitle')}
+                className="inline-flex items-center gap-1 text-xs font-semibold px-2 py-1 rounded-[2px] border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{t('dashboard.copyCategories')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadCategoryPdf}
+                disabled={categoryPieData.length === 0 || categoryPdfBusy}
+                title={t('dashboard.pdfCategoriesTitle')}
+                className="inline-flex items-center gap-1 text-xs font-semibold px-2 py-1 rounded-[2px] border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+              >
+                <FileDown className={`w-3.5 h-3.5 ${categoryPdfBusy ? 'animate-pulse' : ''}`} />
+                <span className="hidden sm:inline">{t('dashboard.pdfCategories')}</span>
+              </button>
+              <span className="text-xs font-bold px-2.5 py-0.5 bg-slate-100 text-slate-700 rounded-[2px]">
+                {t('dashboard.categoryCount', { count: categoryBreakdown?.length || 0 })}
+              </span>
+            </div>
           </div>
 
           {categoryPieData.length > 0 ? (
